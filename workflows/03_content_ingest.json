@@ -1,0 +1,587 @@
+{
+  "name": "Content – Ingest",
+  "nodes": [
+    {
+      "parameters": {
+        "formTitle": "Add a source",
+        "formDescription": "Paste a YouTube or blog URL. Drafts appear in the review sheet in a few minutes.",
+        "formFields": {
+          "values": [
+            {
+              "fieldLabel": "Source URL",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Angle",
+              "fieldType": "textarea"
+            }
+          ]
+        },
+        "options": {
+          "path": "add-source",
+          "respondWithOptions": {
+            "values": {
+              "formSubmittedText": "Thanks. If this URL is new, drafts will appear in the review sheet in a few minutes."
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.formTrigger",
+      "typeVersion": 2.6,
+      "position": [
+        -1856,
+        -720
+      ],
+      "id": "ed0129b9-c1f8-43c8-a7d0-e4a508b3ce6a",
+      "name": "Submit A Source"
+    },
+    {
+      "parameters": {
+        "url": "https://www.youtube.com/feeds/videos.xml?channel_id=YOUR_CHANNEL_ID",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.rssFeedRead",
+      "typeVersion": 1.2,
+      "position": [
+        -1856,
+        -528
+      ],
+      "id": "922ed24e-aa0b-489f-bbc1-606bfa818b79",
+      "name": "Read Feed"
+    },
+    {
+      "parameters": {
+        "jsCode": "const MAX_RSS_PER_RUN = 3;\nconst MAX_AGE_DAYS = 14;\n\nfunction checkUrl(raw) {\n  let u = String(raw ?? '').trim();\n  if (!u) return null;\n  if (!/^https?:\\/\\//i.test(u)) u = 'https://' + u;\n  const m = u.match(/^https?:\\/\\/([^\\/?#]+)/i);\n  if (!m) return null;\n  const host = m[1].toLowerCase();\n  if (!/^[a-z0-9.-]+$/.test(host)) return null;           // rejects ports, user@host, IPv6\n  if (!host.includes('.')) return null;                    // localhost, container names\n  if (/^[0-9.]+$/.test(host)) return null;                 // raw IP addresses\n  if (/\\.(local|internal|localhost)$/.test(host)) return null;\n  return u;\n}\n\nfunction youtubeId(u) {\n  const m = u.match(/^https?:\\/\\/(?:www\\.|m\\.)?(?:youtube\\.com\\/(?:watch\\?(?:[^#]*&)?v=|shorts\\/|live\\/|embed\\/)|youtu\\.be\\/)([A-Za-z0-9_-]{11})/i);\n  return m ? m[1] : null;\n}\n\nfunction canonical(u) {\n  const id = youtubeId(u);\n  if (id) return { url: `https://www.youtube.com/watch?v=${id}`, kind: 'youtube' };\n  const [base, query] = u.split('#')[0].split('?');\n  const keep = (query || '').split('&').filter(p => p && !/^(utm_|fbclid|gclid|mc_|ref=|ref_)/i.test(p));\n  return { url: base.replace(/\\/+$/, '') + (keep.length ? '?' + keep.join('&') : ''), kind: 'article' };\n}\n\nconst out = [];\nconst rss = [];\nfor (const it of $input.all()) {\n  const j = it.json;\n  const isForm = j['Source URL'] !== undefined;\n  const safe = checkUrl(isForm ? j['Source URL'] : j.link);\n  if (!safe) continue;\n  const rec = {\n    ...canonical(safe),\n    origin: isForm ? 'form' : 'rss',\n    title_hint: isForm ? '' : String(j.title ?? '').trim(),\n    author_hint: isForm ? '' : String(j.creator ?? j.author ?? '').trim(),\n    angle: isForm ? String(j['Angle (optional)'] ?? j['Angle'] ?? '').trim() : ''\n  };\n  if (isForm) { out.push({ json: rec }); continue; }\n\n  const ts = Date.parse(j.isoDate ?? j.pubDate ?? '');\n  if (!Number.isNaN(ts) && Date.now() - ts > MAX_AGE_DAYS * 86400000) continue;   // too old\n  rec._ts = Number.isNaN(ts) ? 0 : ts;\n  rss.push(rec);\n}\nrss.sort((a, b) => b._ts - a._ts);\nfor (const r of rss.slice(0, MAX_RSS_PER_RUN)) { delete r._ts; out.push({ json: r }); }\nreturn out;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1568,
+        -592
+      ],
+      "id": "3f8bda20-41b2-4070-9f2c-570152620263",
+      "name": "Normalise Source"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO content.sources (url, kind, origin, title, author, angle, status)\nVALUES ($1, $2, $3, NULLIF($4, ''), NULLIF($5, ''), NULLIF($6, ''), 'new')\nON CONFLICT (url) DO UPDATE SET updated_at = now()\n  WHERE content.sources.status = 'new'\nRETURNING id AS source_id, url, kind, origin, title AS title_hint, author AS author_hint;",
+        "options": {
+          "queryReplacement": "={{ [ $json.url, $json.kind, $json.origin, $json.title_hint, $json.author_hint, $json.angle ] }}"
+        }
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.8,
+      "position": [
+        -1344,
+        -592
+      ],
+      "id": "6a91cac2-ad7a-409c-81eb-8875bb076c09",
+      "name": "Register Source",
+      "alwaysOutputData": true,
+      "credentials": {
+        "postgres": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "Postgres - Content"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "2a5efadb-fb1b-4687-8e9b-12b8f054db49",
+              "leftValue": "={{ $json.kind }}",
+              "rightValue": "youtube",
+              "operator": {
+                "type": "string",
+                "operation": "equals",
+                "name": "filter.operator.equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        -1120,
+        -592
+      ],
+      "id": "23971249-ca64-4960-b6d5-27a58210afe6",
+      "name": "Is YouTube?"
+    },
+    {
+      "parameters": {
+        "url": "https://www.youtube.com/oembed",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "url",
+              "value": "={{ $json.url }}"
+            },
+            {
+              "name": "format",
+              "value": "json"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        -944,
+        -800
+      ],
+      "id": "2f3e99b9-9e93-49d8-9780-51f38f6b434d",
+      "name": "Get Video Info",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "url": "https://api.supadata.ai/v1/transcript",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "url",
+              "value": "={{ $('Register Source').item.json.url }}"
+            },
+            {
+              "name": "text",
+              "value": "true"
+            },
+            {
+              "name": "mode",
+              "value": "native"
+            }
+          ]
+        },
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "timeout": 60000
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        -752,
+        -784
+      ],
+      "id": "2f27e42d-6db9-4958-a731-6ce1931f8d59",
+      "name": "Get Transcript",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "Supadata - API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const src = $('Register Source').item.json;\nconst info = $('Get Video Info').item.json;     // an error item if the video is private\nconst status = Number($json.statusCode ?? 0);\nconst body = $json.body ?? {};\n\nconst text = (typeof body.content === 'string' ? body.content : '').replace(/\\s+/g, ' ').trim();\n\nlet issue = null;\nif (status === 202 || body.jobId) issue = 'Long video: transcript is processed asynchronously (see Part I)';\nelse if (status === 206 || (status === 200 && !text)) issue = 'No captions available for this video';\nelse if (status >= 400) issue = `Transcript service returned ${status}`;\nelse if (status !== 200) issue = `Unexpected transcript status ${status}`;\nelse if (text.length < 500) issue = 'Transcript too short to repurpose';\n\nreturn { json: {\n  source_id: src.source_id, url: src.url,\n  title: info.title || src.title_hint || 'Untitled video',\n  author: info.author_name || src.author_hint || '',\n  body_text: issue ? '' : text.slice(0, 120000),\n  issue\n}};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -544,
+        -784
+      ],
+      "id": "6f4bdb3d-425a-4d55-83d0-8e7b63a0dd3f",
+      "name": "Build Asset (Video)"
+    },
+    {
+      "parameters": {
+        "url": "={{ $json.url }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "User-Agent",
+              "value": "ContentEngineDemo/1.0 (+mailto:you@example.com)"
+            }
+          ]
+        },
+        "options": {
+          "redirect": {
+            "redirect": {
+              "maxRedirects": 3
+            }
+          },
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "text",
+              "outputPropertyName": "html"
+            }
+          },
+          "timeout": 20000
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        -928,
+        -464
+      ],
+      "id": "37674b5d-ebac-419c-99cf-1b7d7e0907ab",
+      "name": "Fetch Article",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const src = $('Register Source').item.json;\nconst html = typeof $json.html === 'string' ? $json.html : '';\n\nconst decode = s => String(s)\n  .replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&quot;/g, '\"')\n  .replace(/&#39;|&#x27;|&apos;|&rsquo;|&#8217;/g, \"'\").replace(/&lt;/g, '<').replace(/&gt;/g, '>');\n\nconst titleTag = (html.match(/<title[^>]*>([\\s\\S]*?)<\\/title>/i) || [])[1] || '';\nconst authorTag = ((html.match(/<meta[^>]+name=[\"']author[\"'][^>]*>/i) || [])[0] || '').match(/content=[\"']([^\"']*)[\"']/i)?.[1] || '';\n\n// prefer the <article> block, then <main>, then the whole page\nconst block = (html.match(/<article\\b[\\s\\S]*?<\\/article>/i) || html.match(/<main\\b[\\s\\S]*?<\\/main>/i) || [html])[0];\nconst text = decode(\n  block.replace(/<!--[\\s\\S]*?-->/g, ' ')\n       .replace(/<(script|style|noscript|svg|nav|header|footer|aside|form)\\b[\\s\\S]*?<\\/\\1>/gi, ' ')\n       .replace(/<[^>]+>/g, ' ')\n).replace(/\\s+/g, ' ').trim();\n\nlet issue = null;\nif ($json.error) issue = 'Page could not be fetched';\nelse if (text.length < 800) issue = 'Too little readable text (JavaScript-only, paywalled or blocked page)';\n\nreturn { json: {\n  source_id: src.source_id, url: src.url,\n  title: src.title_hint || decode(titleTag).replace(/\\s+/g, ' ').trim() || 'Untitled article',\n  author: src.author_hint || decode(authorTag),\n  body_text: issue ? '' : text.slice(0, 120000),\n  issue\n}};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -704,
+        -464
+      ],
+      "id": "4f0ff0fb-18f7-4939-8446-6cc2dccad9b1",
+      "name": "Extract Article"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH u AS (\n  UPDATE content.sources SET\n    title = COALESCE(NULLIF($2, ''), title),\n    author = COALESCE(NULLIF($3, ''), author),\n    body_text = NULLIF($4, ''),\n    status = CASE WHEN $5 = '' THEN 'ingested' ELSE 'needs_manual' END,\n    issue = NULLIF($5, ''),\n    updated_at = now()\n  WHERE id = $1::bigint AND status = 'new'\n  RETURNING id, status, issue\n), l AS (\n  INSERT INTO content.run_log (source_id, workflow, status, detail, execution_id)\n  SELECT id, 'ingest', status, issue, $6 FROM u\n)\nSELECT id AS source_id, status, issue FROM u;",
+        "options": {
+          "queryReplacement": "={{ [ $json.source_id, $json.title, $json.author, $json.body_text, $json.issue ?? '', $execution.id ] }}"
+        }
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.8,
+      "position": [
+        -240,
+        -688
+      ],
+      "id": "6b4514d2-dc88-4819-8c46-16225ce51212",
+      "name": "Save Source Text",
+      "credentials": {
+        "postgres": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "Postgres - Content"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "b7eb7b07-ef7a-4608-ad16-184d1ef5ae98",
+              "leftValue": "={{ $json.status }}",
+              "rightValue": "ingested",
+              "operator": {
+                "type": "string",
+                "operation": "equals",
+                "name": "filter.operator.equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        -16,
+        -688
+      ],
+      "id": "8a47a9dc-e623-4df7-95fb-378196db0342",
+      "name": "Ready To Draft?"
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_WORKFLOW_ID",
+          "mode": "id"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "source_id": "={{ $json.source_id }}"
+          },
+          "matchingColumns": [
+            "source_id"
+          ],
+          "schema": [
+            {
+              "id": "source_id",
+              "displayName": "source_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "mode": "each",
+        "options": {
+          "waitForSubWorkflow": false
+        }
+      },
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        240,
+        -832
+      ],
+      "id": "8eacd2e4-eb78-436d-b170-3e90713ce3f8",
+      "name": "Start Drafting"
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "YOUR_SLACK_CHANNEL_ID",
+          "mode": "id"
+        },
+        "text": "={{ '⚠️ Source needs manual attention: ' + $('Register Source').item.json.url + ' (' + $json.issue + ')' }}",
+        "otherOptions": {
+          "includeLinkToWorkflow": false
+        }
+      },
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.7,
+      "position": [
+        224,
+        -560
+      ],
+      "id": "3cda8f4a-e5b3-4cea-a3eb-23afea8f118a",
+      "name": "Alert Needs Manual",
+      "credentials": {
+        "slackApi": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "Slack - Content Bot"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "hours",
+              "hoursInterval": 2
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.4,
+      "position": [
+        -2080,
+        -528
+      ],
+      "id": "00b38d0f-35a9-4867-9552-ca0e951c72a0",
+      "name": "Every 2 Hours"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Submit A Source": {
+      "main": [
+        [
+          {
+            "node": "Normalise Source",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Feed": {
+      "main": [
+        [
+          {
+            "node": "Normalise Source",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalise Source": {
+      "main": [
+        [
+          {
+            "node": "Register Source",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Register Source": {
+      "main": [
+        [
+          {
+            "node": "Is YouTube?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is YouTube?": {
+      "main": [
+        [
+          {
+            "node": "Get Video Info",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Fetch Article",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Video Info": {
+      "main": [
+        [
+          {
+            "node": "Get Transcript",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Transcript": {
+      "main": [
+        [
+          {
+            "node": "Build Asset (Video)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Article": {
+      "main": [
+        [
+          {
+            "node": "Extract Article",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Asset (Video)": {
+      "main": [
+        [
+          {
+            "node": "Save Source Text",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save Source Text": {
+      "main": [
+        [
+          {
+            "node": "Ready To Draft?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ready To Draft?": {
+      "main": [
+        [
+          {
+            "node": "Start Drafting",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Alert Needs Manual",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Every 2 Hours": {
+      "main": [
+        [
+          {
+            "node": "Read Feed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Article": {
+      "main": [
+        [
+          {
+            "node": "Save Source Text",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "timeSavedMode": "fixed",
+    "errorWorkflow": "REPLACE_WITH_ERROR_HANDLER_WORKFLOW_ID",
+    "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": false,
+    "timezone": "Europe/London"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": []
+}

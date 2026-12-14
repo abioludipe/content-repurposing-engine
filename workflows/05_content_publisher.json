@@ -1,0 +1,922 @@
+{
+  "name": "Content – Publisher",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 10
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.4,
+      "position": [
+        -928,
+        -32
+      ],
+      "id": "5aaabb62-881f-4ad1-873b-170384f86758",
+      "name": "Every 10 Minutes"
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        -928,
+        -192
+      ],
+      "id": "98f9b2c2-d211-4d34-8bc5-5444a29bceb9",
+      "name": "Manual Run"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT coalesce(max(value) FILTER (WHERE key = 'publish_mode'), 'dry_run')          AS publish_mode,\n       coalesce(max(value) FILTER (WHERE key = 'linkedin_author_urn'), '')          AS linkedin_author_urn,\n       coalesce(max(value) FILTER (WHERE key = 'linkedin_visibility'), 'CONNECTIONS') AS linkedin_visibility\nFROM content.settings;",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.8,
+      "position": [
+        -672,
+        -96
+      ],
+      "id": "02a6c806-299a-4285-9e37-2e3b9ac9d749",
+      "name": "Load Settings",
+      "credentials": {
+        "postgres": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "Postgres - Content"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH due AS (\n  SELECT id FROM content.drafts\n  WHERE status = 'approved' AND scheduled_for <= now()\n  ORDER BY scheduled_for, id\n  LIMIT 5\n  FOR UPDATE SKIP LOCKED\n)\nUPDATE content.drafts d SET status = 'publishing', updated_at = now()\nFROM due WHERE d.id = due.id\nRETURNING d.id AS draft_id, d.channel, d.variant, d.final_text,\n          (SELECT s.title FROM content.sources s WHERE s.id = d.source_id) AS source_title;",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.8,
+      "position": [
+        -448,
+        -96
+      ],
+      "id": "2db8eaa8-49ee-464e-b4cc-1d0be032e975",
+      "name": "Claim Due",
+      "credentials": {
+        "postgres": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "Postgres - Content"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 4
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.channel }}",
+                    "rightValue": "linkedin_post",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "id": "74d324f1-6b95-442f-be2e-4adbddd6495b"
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 4
+                },
+                "conditions": [
+                  {
+                    "id": "b628772b-708d-43bd-a939-91512c51d061",
+                    "leftValue": "={{ $json.channel }}",
+                    "rightValue": "newsletter_section",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals",
+                      "name": "filter.operator.equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 4
+                },
+                "conditions": [
+                  {
+                    "id": "422fc66d-9949-4389-bdfe-cb5990369640",
+                    "leftValue": "={{ $json.channel }}",
+                    "rightValue": "short_posts",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals",
+                      "name": "filter.operator.equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.5,
+      "position": [
+        -224,
+        -96
+      ],
+      "id": "75cee3d5-292d-4ccd-ae15-947496e8ef50",
+      "name": "By Channel"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "669ce978-cb66-43ee-90c3-499616673938",
+              "leftValue": "={{ $('Load Settings').first().json.publish_mode }}",
+              "rightValue": "live",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            },
+            {
+              "id": "9a46c266-5b26-4af4-b8ea-f297de22f278",
+              "leftValue": "={{ $('Load Settings').first().json.linkedin_author_urn }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        64,
+        -416
+      ],
+      "id": "583f5495-5a26-4a13-b789-7e6b86ec6328",
+      "name": "LinkedIn Live?"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const escaped = String($json.final_text ?? '').replace(/[\\\\|{}@\\[\\]()<>#*_~]/g, m => '\\\\' + m);\nreturn { json: { ...$json, commentary: escaped } };"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        352,
+        -464
+      ],
+      "id": "0429a60c-c066-4b28-ab4c-f7927cb85096",
+      "name": "Escape LinkedIn Text"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.linkedin.com/rest/posts",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "linkedInOAuth2Api",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Linkedin-Version",
+              "value": "202611"
+            },
+            {
+              "name": "X-Restli-Protocol-Version",
+              "value": "2.0.0"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({\n  author: $('Load Settings').first().json.linkedin_author_urn,\n  commentary: $json.commentary,\n  visibility: $('Load Settings').first().json.linkedin_visibility,\n  distribution: { feedDistribution: 'MAIN_FEED', targetEntities: [], thirdPartyDistributionChannels: [] },\n  lifecycleState: 'PUBLISHED',\n  isReshareDisabledByAuthor: false\n}) }}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        576,
+        -464
+      ],
+      "id": "4bef078e-a97a-4b92-bd39-0321f4c726c8",
+      "name": "Post To LinkedIn",
+      "disabled": false,
+      "credentials": {
+        "linkedInOAuth2Api": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "LinkedIn – Demo"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "YOUR_SLACK_CHANNEL_ID",
+          "mode": "id"
+        },
+        "text": "={{ '🧪 DRY RUN: LinkedIn post not sent (' + ($('Load Settings').first().json.publish_mode !== 'live' ? 'publish_mode is ' + $('Load Settings').first().json.publish_mode : 'linkedin_author_urn is empty') + ')\\n\\n' + $('LinkedIn Live?').item.json.final_text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') }}",
+        "otherOptions": {
+          "includeLinkToWorkflow": false
+        }
+      },
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.7,
+      "position": [
+        368,
+        -272
+      ],
+      "id": "07acdd0f-43f6-400f-96b3-82a7d7681f5a",
+      "name": "Dry Run Note",
+      "credentials": {
+        "slackApi": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "Slack - Content Bot"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "return { json: { draft_id: $('LinkedIn Live?').item.json.draft_id, ok: true, post_ref: 'dry-run', error: '' } };"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        592,
+        -272
+      ],
+      "id": "28c4a24b-dc11-423c-880a-6050cc5219fc",
+      "name": "Dry Run Result"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nconst parts = String($json.final_text ?? '').split(/\\n\\s*\\n/).map(s => s.trim()).filter(Boolean);\nconst headline = (parts.shift() || '').replace(/\\s*\\n\\s*/g, ' ');\nconst html = `<h2>${esc(headline)}</h2>` + parts.map(p =>\n  `<p>${esc(p).replace(/\\n/g, '<br>').replace(/(https?:\\/\\/[^\\s<]+)/g, '<a href=\"$1\">$1</a>')}</p>`).join('');\nreturn { json: { ...$json, headline, html } };"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        224,
+        0
+      ],
+      "id": "11566778-b651-44a1-87fd-dba49fec4f27",
+      "name": "Split Newsletter"
+    },
+    {
+      "parameters": {
+        "resource": "draft",
+        "subject": "={{ $json.headline }}",
+        "emailType": "html",
+        "message": "={{ $json.html }}",
+        "options": {
+          "sendTo": "you@example.com"
+        }
+      },
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [
+        432,
+        0
+      ],
+      "id": "caa6a281-8cd8-40af-8bf3-853f5f5c6a13",
+      "name": "Create Gmail Draft",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "Gmail - demo"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const ok = !$json.error && !!$json.id;\nreturn { json: {\n  draft_id: $('Split Newsletter').item.json.draft_id, ok,\n  post_ref: ok ? 'gmail-draft:' + $json.id : '',\n  error: ok ? '' : String($json.error?.message ?? $json.error ?? 'Gmail draft failed').slice(0, 300)\n}};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        656,
+        0
+      ],
+      "id": "a9830f98-7252-42c3-b1a2-0ea781e6ab92",
+      "name": "Read Gmail Result"
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "YOUR_SLACK_CHANNEL_ID",
+          "mode": "id"
+        },
+        "text": "={{ '🐦 Short post (stand-in for X or Threads):\\n' + $json.final_text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') }}",
+        "otherOptions": {
+          "includeLinkToWorkflow": false
+        }
+      },
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.7,
+      "position": [
+        240,
+        320
+      ],
+      "id": "bde8d040-a1e7-406a-a8ca-3e041f61a4a0",
+      "name": "Post Short (Slack)",
+      "credentials": {
+        "slackApi": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "Slack - Content Bot"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const ok = !$json.error;\nreturn { json: {\n  draft_id: $('By Channel').item.json.draft_id, ok,\n  post_ref: ok ? 'slack:' + ($json.ts ?? '') : '',\n  error: ok ? '' : String($json.error?.message ?? $json.error).slice(0, 300)\n}};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        464,
+        320
+      ],
+      "id": "1ad56318-c9fd-4641-8413-7011fcc84e03",
+      "name": "Read Slack Result"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH u AS (\n  UPDATE content.drafts SET\n    status = CASE WHEN $2::boolean THEN 'published' ELSE 'failed' END,\n    published_at = CASE WHEN $2::boolean THEN now() END,\n    post_ref = NULLIF($3, ''),\n    publish_error = NULLIF($4, ''),\n    updated_at = now()\n  WHERE id = $1::bigint AND status = 'publishing'\n  RETURNING id, source_id, channel, status, post_ref\n), l AS (\n  INSERT INTO content.run_log (source_id, workflow, status, detail)\n  SELECT source_id, 'publish', status, channel || ' ' || coalesce(post_ref, '') FROM u\n)\nSELECT id AS draft_id, status, post_ref FROM u;",
+        "options": {
+          "queryReplacement": "={{ [ $json.draft_id, $json.ok, $json.post_ref, $json.error ] }}"
+        }
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.8,
+      "position": [
+        1152,
+        -96
+      ],
+      "id": "c576ca4b-8db9-41a2-8c7e-a866f958aa6a",
+      "name": "Record Result",
+      "credentials": {
+        "postgres": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "Postgres - Content"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_GOOGLE_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Drafts"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "draft_id": "={{ $json.draft_id }}",
+            "status": "={{ $json.status === 'published' ? 'Published' : 'Failed' }}",
+            "post_ref": "={{ $json.post_ref ?? '' }}"
+          },
+          "matchingColumns": [
+            "draft_id"
+          ],
+          "schema": [
+            {
+              "id": "draft_id",
+              "displayName": "draft_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "source_title",
+              "displayName": "source_title",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "source_url",
+              "displayName": "source_url",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "channel",
+              "displayName": "channel",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "variant",
+              "displayName": "variant",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "draft_text",
+              "displayName": "draft_text",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "flags",
+              "displayName": "flags",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "scheduled_for",
+              "displayName": "scheduled_for",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "reviewer",
+              "displayName": "reviewer",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "notes",
+              "displayName": "notes",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "post_ref",
+              "displayName": "post_ref",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "row_number",
+              "displayName": "row_number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true,
+              "readOnly": true,
+              "removed": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1360,
+        -224
+      ],
+      "id": "17495519-3512-481c-8cbe-c544914b477d",
+      "name": "Sheet: Published",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "Sheets - demo"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "e9f3d4be-0915-446c-9c89-37a5be0d7f47",
+              "leftValue": "={{ $json.status }}",
+              "rightValue": "failed",
+              "operator": {
+                "type": "string",
+                "operation": "equals",
+                "name": "filter.operator.equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        1360,
+        32
+      ],
+      "id": "3b513877-11e7-4ede-891c-88b23e6ac12c",
+      "name": "Failed?"
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "YOUR_SLACK_CHANNEL_ID",
+          "mode": "id"
+        },
+        "text": "={{ '❌ Publishing failed for draft ' + $json.draft_id + '. Check content.drafts.publish_error.' }}",
+        "otherOptions": {}
+      },
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.7,
+      "position": [
+        1584,
+        -64
+      ],
+      "id": "6aa0616e-64e7-4937-86dd-81e906a8118d",
+      "name": "Alert Publish Failure",
+      "credentials": {
+        "slackApi": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "Slack - Content Bot"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const d = $('Escape LinkedIn Text').item.json;\nconst status = Number($json.statusCode ?? 0);\nconst ref = $json.headers?.['x-restli-id'] ?? '';\nconst ok = status === 201 && !!ref;\nreturn { json: {\n  draft_id: d.draft_id, ok, post_ref: ok ? ref : '',\n  error: ok ? '' : `LinkedIn ${status}: ${JSON.stringify($json.body ?? '').slice(0, 300)}`\n}};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        800,
+        -464
+      ],
+      "id": "5e0d9a0e-0c43-4c43-9c6e-1b1a6a0f0a11",
+      "name": "Read LinkedIn Result"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Manual Run": {
+      "main": [
+        [
+          {
+            "node": "Load Settings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load Settings": {
+      "main": [
+        [
+          {
+            "node": "Claim Due",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Claim Due": {
+      "main": [
+        [
+          {
+            "node": "By Channel",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "By Channel": {
+      "main": [
+        [
+          {
+            "node": "LinkedIn Live?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Split Newsletter",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Post Short (Slack)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "LinkedIn Live?": {
+      "main": [
+        [
+          {
+            "node": "Escape LinkedIn Text",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Dry Run Note",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Escape LinkedIn Text": {
+      "main": [
+        [
+          {
+            "node": "Post To LinkedIn",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Dry Run Note": {
+      "main": [
+        [
+          {
+            "node": "Dry Run Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split Newsletter": {
+      "main": [
+        [
+          {
+            "node": "Create Gmail Draft",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Gmail Draft": {
+      "main": [
+        [
+          {
+            "node": "Read Gmail Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Post Short (Slack)": {
+      "main": [
+        [
+          {
+            "node": "Read Slack Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Slack Result": {
+      "main": [
+        [
+          {
+            "node": "Record Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Gmail Result": {
+      "main": [
+        [
+          {
+            "node": "Record Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Dry Run Result": {
+      "main": [
+        [
+          {
+            "node": "Record Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Post To LinkedIn": {
+      "main": [
+        [
+          {
+            "node": "Read LinkedIn Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record Result": {
+      "main": [
+        [
+          {
+            "node": "Sheet: Published",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Failed?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Every 10 Minutes": {
+      "main": [
+        [
+          {
+            "node": "Load Settings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Failed?": {
+      "main": [
+        [
+          {
+            "node": "Alert Publish Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read LinkedIn Result": {
+      "main": [
+        [
+          {
+            "node": "Record Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "timeSavedMode": "fixed",
+    "errorWorkflow": "REPLACE_WITH_ERROR_HANDLER_WORKFLOW_ID",
+    "callerPolicy": "workflowsFromSameOwner",
+    "executionTimeout": -1,
+    "availableInMCP": false,
+    "redactCallerExecutions": true,
+    "timezone": "Europe/London"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": []
+}

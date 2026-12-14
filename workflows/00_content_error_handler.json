@@ -1,0 +1,101 @@
+{
+  "name": "Content – Error Handler",
+  "nodes": [
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        -288,
+        -80
+      ],
+      "id": "e38527ca-2432-4394-9980-160e4a7c55c6",
+      "name": "Error Trigger"
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "YOUR_SLACK_CHANNEL_ID",
+          "mode": "id"
+        },
+        "text": "={{ '❌ ' + $('Error Trigger').item.json.workflow.name + ' failed at ' + $('Error Trigger').item.json.execution.lastNodeExecuted + ': ' + $('Error Trigger').item.json.execution.error.message }}",
+        "otherOptions": {
+          "includeLinkToWorkflow": false
+        }
+      },
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.7,
+      "position": [
+        160,
+        -80
+      ],
+      "id": "cfce248e-8a09-4f58-bd51-097ccc0600f8",
+      "name": "Alert Failure",
+      "credentials": {
+        "slackApi": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "Slack - Content Bot"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO content.run_log (workflow, status, execution_id, error_node, error_message) VALUES ($1, 'failed', $2, $3, $4) RETURNING id;",
+        "options": {
+          "queryReplacement": "={{ [ $json.workflow.name, $json.execution.id, $json.execution.lastNodeExecuted, $json.execution.error.message ] }}"
+        }
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.8,
+      "position": [
+        -64,
+        -80
+      ],
+      "id": "e8158fae-57a0-4660-8bfa-f88aa96a576c",
+      "name": "Log Failure",
+      "credentials": {
+        "postgres": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "Postgres - Content"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Error Trigger": {
+      "main": [
+        [
+          {
+            "node": "Log Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Failure": {
+      "main": [
+        [
+          {
+            "node": "Alert Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": []
+}
